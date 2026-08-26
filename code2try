@@ -1,0 +1,624 @@
+/* =========================================================================
+   Code2Try — SHIP 001
+   Biblioteca de helpers reutilizáveis para JavaScript no Dynamics 365
+   (model-driven apps / Dataverse)
+
+   Versão: 1.0.0
+   Cobre os conceitos ensinados em BUILD 001–008:
+     Attribute, Control, Lookup, Notification, Web API (leitura e escrita)
+
+   Como instalar:
+     1. Crie um novo Web Resource do tipo "Script (JScript)".
+     2. Cole este arquivo inteiro nele. Nome sugerido: new_/js/code2try.js
+     3. Adicione esse Web Resource nas Form Libraries de cada formulário
+        que for usar os helpers, ANTES do seu próprio arquivo de regras
+        (a ordem importa: Code2Try precisa carregar primeiro).
+     4. No seu próprio script, chame Code2Try.Attribute.getValue(...) etc.
+
+   Licença de uso: uso interno do comprador do material Code²TRY.
+
+   Don't just read. Try code.
+   ========================================================================= */
+
+var Code2Try = Code2Try || {};
+
+Code2Try.version = "1.0.0";
+
+/* -------------------------------------------------------------------------
+   GUIA RÁPIDO (cheat sheet)
+   -------------------------------------------------------------------------
+
+   GUID
+     Code2Try.Guid.normalize(guid)                → "abc-123" (sem chaves, minúsculo)
+     Code2Try.Guid.equals(guidA, guidB)            → true / false
+
+   ATTRIBUTE
+     Code2Try.Attribute.exists(formContext, campo)
+     Code2Try.Attribute.getValue(formContext, campo, fallback)
+     Code2Try.Attribute.setValue(formContext, campo, valor)
+     Code2Try.Attribute.getFormattedValue(formContext, campo, fallback)
+     Code2Try.Attribute.setRequiredLevel(formContext, campo, nivel)
+
+   CONTROL
+     Code2Try.Control.exists(formContext, campo)
+     Code2Try.Control.setVisible(formContext, campo, bool)
+     Code2Try.Control.setDisabled(formContext, campo, bool)
+
+   LOOKUP
+     Code2Try.Lookup.isEmpty(formContext, campo)
+     Code2Try.Lookup.getId(formContext, campo)
+     Code2Try.Lookup.getName(formContext, campo)
+     Code2Try.Lookup.getEntityType(formContext, campo)
+     Code2Try.Lookup.set(formContext, campo, id, name, entityType)
+     Code2Try.Lookup.clear(formContext, campo)
+
+   NOTIFICATION
+     Code2Try.Notification.info(formContext, mensagem, id)
+     Code2Try.Notification.warning(formContext, mensagem, id)
+     Code2Try.Notification.error(formContext, mensagem, id)
+     Code2Try.Notification.clear(formContext, id)
+
+   WEB API
+     Code2Try.WebApi.query({ select, filter, expand, orderby, top, count })
+     await Code2Try.WebApi.safeRetrieve(entidade, id, options)
+     await Code2Try.WebApi.safeRetrieveMultiple(entidade, options)
+     await Code2Try.WebApi.exists(entidade, filter, idFieldName)
+     await Code2Try.WebApi.safeCreate(entidade, data)
+     await Code2Try.WebApi.safeUpdate(entidade, id, data)
+     await Code2Try.WebApi.safeDelete(entidade, id)
+     await Code2Try.WebApi.safeAssociate(entidade, id, relationship, relatedEntities)
+     await Code2Try.WebApi.safeDisassociate(entidade, id, relationship, relatedEntityId)
+
+   ------------------------------------------------------------------------- */
+
+
+/* =========================================================================
+   Code2Try.Guid
+   ========================================================================= */
+
+Code2Try.Guid = {
+
+    /**
+     * Remove chaves {} e normaliza para minúsculo.
+     * Use sempre antes de comparar ou concatenar um GUID em uma query.
+     * @param {string} guid
+     * @returns {string|null}
+     */
+    normalize: function (guid) {
+        if (!guid) {
+            return null;
+        }
+        return guid.replace(/[{}]/g, "").toLowerCase();
+    },
+
+    /**
+     * Compara dois GUIDs ignorando chaves {} e maiúsculas/minúsculas.
+     * @param {string} guidA
+     * @param {string} guidB
+     * @returns {boolean}
+     */
+    equals: function (guidA, guidB) {
+        if (!guidA || !guidB) {
+            return false;
+        }
+        return Code2Try.Guid.normalize(guidA) === Code2Try.Guid.normalize(guidB);
+    }
+
+};
+
+
+/* =========================================================================
+   Code2Try.Attribute
+   ========================================================================= */
+
+Code2Try.Attribute = {
+
+    /**
+     * Verifica se o atributo existe no formulário antes de qualquer uso.
+     * @param {object} formContext
+     * @param {string} fieldName - nome lógico do campo
+     * @returns {boolean}
+     */
+    exists: function (formContext, fieldName) {
+        return !!formContext.getAttribute(fieldName);
+    },
+
+    /**
+     * Lê o valor de um campo com segurança. Nunca lança erro.
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @param {*} [fallback] - valor devolvido se o campo não existir ou estiver vazio
+     * @returns {*}
+     */
+    getValue: function (formContext, fieldName, fallback) {
+        var attribute = formContext.getAttribute(fieldName);
+
+        if (!attribute) {
+            return fallback !== undefined ? fallback : null;
+        }
+
+        var value = attribute.getValue();
+
+        if (value === null || value === undefined) {
+            return fallback !== undefined ? fallback : null;
+        }
+
+        return value;
+    },
+
+    /**
+     * Define o valor de um campo com segurança.
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @param {*} value
+     * @returns {boolean} true se o campo existia e foi alterado
+     */
+    setValue: function (formContext, fieldName, value) {
+        var attribute = formContext.getAttribute(fieldName);
+
+        if (!attribute) {
+            return false;
+        }
+
+        attribute.setValue(value);
+        return true;
+    },
+
+    /**
+     * Devolve o texto exibido de um campo Choice (o rótulo, não o número).
+     * Para campos que não são Choice, cai automaticamente em getValue().
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @param {*} [fallback]
+     * @returns {string|*}
+     */
+    getFormattedValue: function (formContext, fieldName, fallback) {
+        var attribute = formContext.getAttribute(fieldName);
+
+        if (!attribute) {
+            return fallback !== undefined ? fallback : null;
+        }
+
+        if (typeof attribute.getText === "function") {
+            var text = attribute.getText();
+            return text !== null ? text : (fallback !== undefined ? fallback : null);
+        }
+
+        return Code2Try.Attribute.getValue(formContext, fieldName, fallback);
+    },
+
+    /**
+     * Define a obrigatoriedade visual do campo.
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @param {"none"|"required"|"recommended"} level
+     * @returns {boolean}
+     */
+    setRequiredLevel: function (formContext, fieldName, level) {
+        var attribute = formContext.getAttribute(fieldName);
+
+        if (!attribute) {
+            return false;
+        }
+
+        attribute.setRequiredLevel(level);
+        return true;
+    }
+
+};
+
+
+/* =========================================================================
+   Code2Try.Control
+   ========================================================================= */
+
+Code2Try.Control = {
+
+    /**
+     * Verifica se o control existe no formulário antes de qualquer uso.
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @returns {boolean}
+     */
+    exists: function (formContext, fieldName) {
+        return !!formContext.getControl(fieldName);
+    },
+
+    /**
+     * Mostra ou esconde um campo com segurança.
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @param {boolean} visible
+     * @returns {boolean}
+     */
+    setVisible: function (formContext, fieldName, visible) {
+        var control = formContext.getControl(fieldName);
+
+        if (!control) {
+            return false;
+        }
+
+        control.setVisible(!!visible);
+        return true;
+    },
+
+    /**
+     * Bloqueia ou libera a edição de um campo com segurança.
+     * Lembre-se: isso é apenas comportamento de interface (BUILD 003).
+     * Não substitui segurança do Dataverse.
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @param {boolean} disabled
+     * @returns {boolean}
+     */
+    setDisabled: function (formContext, fieldName, disabled) {
+        var control = formContext.getControl(fieldName);
+
+        if (!control) {
+            return false;
+        }
+
+        control.setDisabled(!!disabled);
+        return true;
+    }
+
+};
+
+
+/* =========================================================================
+   Code2Try.Lookup
+   ========================================================================= */
+
+Code2Try.Lookup = {
+
+    /**
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @returns {boolean} true se o Lookup estiver vazio ou não existir
+     */
+    isEmpty: function (formContext, fieldName) {
+        var value = Code2Try.Attribute.getValue(formContext, fieldName);
+        return !value || value.length === 0;
+    },
+
+    /**
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @returns {string|null} GUID normalizado (sem chaves, minúsculo)
+     */
+    getId: function (formContext, fieldName) {
+        var value = Code2Try.Attribute.getValue(formContext, fieldName);
+
+        if (!value || value.length === 0) {
+            return null;
+        }
+
+        return Code2Try.Guid.normalize(value[0].id);
+    },
+
+    /**
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @returns {string|null}
+     */
+    getName: function (formContext, fieldName) {
+        var value = Code2Try.Attribute.getValue(formContext, fieldName);
+
+        if (!value || value.length === 0) {
+            return null;
+        }
+
+        return value[0].name;
+    },
+
+    /**
+     * Útil para Lookups polimórficos (customerid, regardingobjectid...).
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @returns {string|null} ex: "account", "contact"
+     */
+    getEntityType: function (formContext, fieldName) {
+        var value = Code2Try.Attribute.getValue(formContext, fieldName);
+
+        if (!value || value.length === 0) {
+            return null;
+        }
+
+        return value[0].entityType;
+    },
+
+    /**
+     * Define o valor de um Lookup a partir de id, nome e entidade.
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @param {string} id
+     * @param {string} name
+     * @param {string} entityType
+     * @returns {boolean}
+     */
+    set: function (formContext, fieldName, id, name, entityType) {
+        var attribute = formContext.getAttribute(fieldName);
+
+        if (!attribute) {
+            return false;
+        }
+
+        attribute.setValue([
+            { id: id, name: name, entityType: entityType }
+        ]);
+
+        return true;
+    },
+
+    /**
+     * Limpa um Lookup (usa null — o padrão recomendado, ver BUILD 005).
+     * @param {object} formContext
+     * @param {string} fieldName
+     * @returns {boolean}
+     */
+    clear: function (formContext, fieldName) {
+        var attribute = formContext.getAttribute(fieldName);
+
+        if (!attribute) {
+            return false;
+        }
+
+        attribute.setValue(null);
+        return true;
+    }
+
+};
+
+
+/* =========================================================================
+   Code2Try.Notification
+   ========================================================================= */
+
+Code2Try.Notification = {
+
+    info: function (formContext, message, id) {
+        formContext.ui.setFormNotification(
+            message, "INFO", id || "code2try_info"
+        );
+    },
+
+    warning: function (formContext, message, id) {
+        formContext.ui.setFormNotification(
+            message, "WARNING", id || "code2try_warning"
+        );
+    },
+
+    error: function (formContext, message, id) {
+        formContext.ui.setFormNotification(
+            message, "ERROR", id || "code2try_error"
+        );
+    },
+
+    /**
+     * @param {object} formContext
+     * @param {string} id - o mesmo id usado ao criar a notificação
+     */
+    clear: function (formContext, id) {
+        formContext.ui.clearFormNotification(id);
+    }
+
+};
+
+
+/* =========================================================================
+   Code2Try.WebApi
+   ========================================================================= */
+
+Code2Try.WebApi = {
+
+    /**
+     * Monta a query string OData a partir de um objeto de opções.
+     * @param {object} [options]
+     * @param {string} [options.select]
+     * @param {string} [options.filter]
+     * @param {string} [options.expand]
+     * @param {string} [options.orderby]
+     * @param {number} [options.top]
+     * @param {boolean} [options.count]
+     * @returns {string} ex: "?$select=name&$filter=statecode eq 0"
+     */
+    query: function (options) {
+        options = options || {};
+        var parts = [];
+
+        if (options.select) {
+            parts.push("$select=" + options.select);
+        }
+        if (options.filter) {
+            parts.push("$filter=" + options.filter);
+        }
+        if (options.expand) {
+            parts.push("$expand=" + options.expand);
+        }
+        if (options.orderby) {
+            parts.push("$orderby=" + options.orderby);
+        }
+        if (options.top) {
+            parts.push("$top=" + options.top);
+        }
+        if (options.count) {
+            parts.push("$count=true");
+        }
+
+        return parts.length ? "?" + parts.join("&") : "";
+    },
+
+    /**
+     * Busca um único registro. Nunca lança erro — devolve null em falha.
+     * @param {string} entityLogicalName
+     * @param {string} id
+     * @param {object} [options] - mesmas opções de Code2Try.WebApi.query
+     * @returns {Promise<object|null>}
+     */
+    safeRetrieve: async function (entityLogicalName, id, options) {
+        try {
+            var query = Code2Try.WebApi.query(options);
+            return await Xrm.WebApi.retrieveRecord(entityLogicalName, id, query);
+        }
+        catch (error) {
+            console.error(
+                "Code2Try.WebApi.safeRetrieve falhou (" + entityLogicalName + "):",
+                error.message
+            );
+            return null;
+        }
+    },
+
+    /**
+     * Busca vários registros. Nunca lança erro — devolve [] em falha.
+     * @param {string} entityLogicalName
+     * @param {object} [options] - mesmas opções de Code2Try.WebApi.query
+     * @returns {Promise<object[]>}
+     */
+    safeRetrieveMultiple: async function (entityLogicalName, options) {
+        try {
+            var query = Code2Try.WebApi.query(options);
+            var result = await Xrm.WebApi.retrieveMultipleRecords(entityLogicalName, query);
+            return result.entities;
+        }
+        catch (error) {
+            console.error(
+                "Code2Try.WebApi.safeRetrieveMultiple falhou (" + entityLogicalName + "):",
+                error.message
+            );
+            return [];
+        }
+    },
+
+    /**
+     * Verifica se existe pelo menos um registro que satisfaça o filtro,
+     * usando $top=1 (BUILD 006/007 — não traga 5.000 registros para
+     * responder uma pergunta de sim/não).
+     *
+     * ATENÇÃO: para entidades de atividade (task, email, phonecall...)
+     * o campo de ID é "activityid", não "<entidade>id" — nesses casos,
+     * informe idFieldName explicitamente.
+     *
+     * @param {string} entityLogicalName
+     * @param {string} filter - condição OData, ex: "statecode eq 0"
+     * @param {string} [idFieldName] - por padrão, "<entidade>id"
+     * @returns {Promise<boolean>}
+     */
+    exists: async function (entityLogicalName, filter, idFieldName) {
+        var selectField = idFieldName || (entityLogicalName + "id");
+
+        var records = await Code2Try.WebApi.safeRetrieveMultiple(entityLogicalName, {
+            select: selectField,
+            filter: filter,
+            top: 1
+        });
+
+        return records.length > 0;
+    },
+
+    /**
+     * Cria um registro. Nunca lança erro — devolve null em falha.
+     * @param {string} entityLogicalName
+     * @param {object} data
+     * @returns {Promise<{id: string, entityType: string}|null>}
+     */
+    safeCreate: async function (entityLogicalName, data) {
+        try {
+            return await Xrm.WebApi.createRecord(entityLogicalName, data);
+        }
+        catch (error) {
+            console.error(
+                "Code2Try.WebApi.safeCreate falhou (" + entityLogicalName + "):",
+                error.message
+            );
+            return null;
+        }
+    },
+
+    /**
+     * Atualiza um registro. Envie apenas os campos que mudaram (BUILD 008).
+     * @param {string} entityLogicalName
+     * @param {string} id
+     * @param {object} data
+     * @returns {Promise<boolean>}
+     */
+    safeUpdate: async function (entityLogicalName, id, data) {
+        try {
+            await Xrm.WebApi.updateRecord(entityLogicalName, id, data);
+            return true;
+        }
+        catch (error) {
+            console.error(
+                "Code2Try.WebApi.safeUpdate falhou (" + entityLogicalName + "):",
+                error.message
+            );
+            return false;
+        }
+    },
+
+    /**
+     * Exclui um registro. Lembre-se: não tem undo — confirme com o
+     * usuário antes de chamar isso (BUILD 008, seção 14).
+     * @param {string} entityLogicalName
+     * @param {string} id
+     * @returns {Promise<boolean>}
+     */
+    safeDelete: async function (entityLogicalName, id) {
+        try {
+            await Xrm.WebApi.deleteRecord(entityLogicalName, id);
+            return true;
+        }
+        catch (error) {
+            console.error(
+                "Code2Try.WebApi.safeDelete falhou (" + entityLogicalName + "):",
+                error.message
+            );
+            return false;
+        }
+    },
+
+    /**
+     * Associa registros em um relacionamento N:N.
+     * @param {string} entityLogicalName
+     * @param {string} id
+     * @param {string} relationship - schema name do relacionamento
+     * @param {{id: string, entityType: string}[]} relatedEntities
+     * @returns {Promise<boolean>}
+     */
+    safeAssociate: async function (entityLogicalName, id, relationship, relatedEntities) {
+        try {
+            await Xrm.WebApi.associate(entityLogicalName, id, relationship, relatedEntities);
+            return true;
+        }
+        catch (error) {
+            console.error(
+                "Code2Try.WebApi.safeAssociate falhou (" + entityLogicalName + "):",
+                error.message
+            );
+            return false;
+        }
+    },
+
+    /**
+     * Desfaz uma associação N:N.
+     * @param {string} entityLogicalName
+     * @param {string} id
+     * @param {string} relationship
+     * @param {string} relatedEntityId
+     * @returns {Promise<boolean>}
+     */
+    safeDisassociate: async function (entityLogicalName, id, relationship, relatedEntityId) {
+        try {
+            await Xrm.WebApi.disassociate(entityLogicalName, id, relationship, relatedEntityId);
+            return true;
+        }
+        catch (error) {
+            console.error(
+                "Code2Try.WebApi.safeDisassociate falhou (" + entityLogicalName + "):",
+                error.message
+            );
+            return false;
+        }
+    }
+
+};
